@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>バルーンポップ MR</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;800&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#1d2333;--accent:#ff4d5e;--soft:#eef3fb}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#9fd8ff;color:var(--ink);font:16px/1.6 "M PLUS Rounded 1c",system-ui,sans-serif}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+
+<style>
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+.panel{position:fixed;left:clamp(12px,4vw,48px);bottom:clamp(12px,4vw,48px);width:min(440px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:auto;background:rgba(255,255,255,.94);border-radius:28px;padding:26px 24px 20px;box-shadow:0 24px 70px rgba(20,50,100,.28)}
+.panel[hidden],.hud[hidden],.hint[hidden],#result[hidden]{display:none}
+h1{margin:0 0 4px;font-size:clamp(34px,7vw,48px);line-height:1.05;font-weight:800;letter-spacing:-.01em}
+.lead{margin:0 0 14px}
+.how{margin:0 0 18px;padding:0;list-style:none;display:grid;gap:6px;font-size:15px}
+.how li{display:flex;gap:10px;align-items:baseline}
+.how b{flex:none;display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--soft);font-size:13px}
+#result{margin:0 0 16px;padding:14px 16px;border-radius:18px;background:var(--ink);color:#fff;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+#result strong{font-size:44px;line-height:1;font-weight:800}
+#result span{opacity:.85}
+#result em{font-style:normal;background:#ffd23d;color:var(--ink);border-radius:999px;padding:2px 10px;font-weight:800;font-size:14px}
+.btns{display:grid;gap:10px}
+button{font:inherit;font-weight:800;font-size:17px;min-height:54px;border:0;border-radius:18px;cursor:pointer;padding:0 18px}
+.primary{background:var(--accent);color:#fff}
+.secondary{background:var(--ink);color:#fff}
+.ghost{background:var(--soft);color:var(--ink)}
+button:disabled{opacity:.35;cursor:not-allowed}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.note{font-size:13px;color:#4a5570;margin:12px 0 0;line-height:1.5}
+.hud{position:fixed;top:16px;left:50%;transform:translateX(-50%);display:flex;gap:10px;align-items:center}
+.hud div{background:rgba(255,255,255,.94);border-radius:16px;padding:6px 16px;font-weight:800;font-size:22px;white-space:nowrap;box-shadow:0 8px 24px rgba(20,50,100,.2)}
+.hud small{font-size:13px;opacity:.6;margin-right:6px}
+.hud button{min-height:44px;font-size:14px;background:rgba(29,35,51,.85);color:#fff}
+.hint{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:rgba(29,35,51,.8);color:#fff;border-radius:999px;padding:6px 16px;font-size:13px;white-space:nowrap}
+</style>
+
+<canvas id="c"></canvas>
+
+<section class="panel" id="panel">
+  <h1>バルーンポップ</h1>
+  <p class="lead">部屋じゅうに風船がわいてきます。60秒でいくつ割れるかな？</p>
+  <ul class="how">
+    <li><b>1</b>トリガー（手ならピンチ）でレーザーを撃って割る</li>
+    <li><b>2</b>コントローラーの針や人差し指でつついても割れる</li>
+    <li><b>3</b>金色の風船は3点。後半ほどたくさん出てくる</li>
+  </ul>
+  <div id="result" hidden><strong id="rScore">0</strong><span>点</span><span id="rBest"></span><em id="rNew" hidden>ベスト更新！</em></div>
+  <div class="btns">
+    <button class="primary" id="btnAR" disabled>MRで遊ぶ（部屋が見える）</button>
+    <button class="secondary" id="btnVR" disabled>VRで遊ぶ</button>
+    <button class="ghost" id="btnDesk">この画面で試す</button>
+  </div>
+  <p class="note" id="note">WebXRに対応しているか確認しています…</p>
+</section>
+
+<div class="hud" id="hud" hidden>
+  <div><small>スコア</small><span id="hScore">0</span></div>
+  <div><small>残り</small><span id="hTime">60</span></div>
+  <button id="btnQuit">やめる</button>
+</div>
+<div class="hint" id="hint" hidden>クリックで割る・ドラッグで見回す</div>
+
+<script type="module">
+import * as THREE from 'three';
+{
+const $ = id => document.getElementById(id);
+const ROUND = 60;
+const PALETTE = [0xff4d5e, 0xffa21f, 0x2fc46b, 0x2f8cff, 0xa95cff, 0xff6fbf, 0x1fc2c2];
+
+/* ---------- renderer / scene ---------- */
+const canvas = $('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+
+const scene = new THREE.Scene();
+const SKY = new THREE.Color(0x9fd8ff);
+const FOG = new THREE.Fog(0xcfeaff, 14, 45);
+scene.background = SKY;
+scene.fog = FOG;
+
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.03, 120);
+camera.rotation.order = 'YXZ';
+camera.position.set(0, 1.6, 0);
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8fa3c8, 2.4));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+sun.position.set(2, 5, 3);
+scene.add(sun);
+
+/* ---------- VR / preview environment (hidden in MR) ---------- */
+const env = new THREE.Group();
+scene.add(env);
+{
+  const g = new THREE.SphereGeometry(60, 32, 16);
+  const top = new THREE.Color(0x3f9cff), bot = new THREE.Color(0xdaf1ff), c = new THREE.Color();
+  const p = g.attributes.position, cols = [];
+  for (let i = 0; i < p.count; i++) {
+    const t = THREE.MathUtils.clamp(p.getY(i) / 60 * 1.6 + 0.15, 0, 1);
+    c.copy(bot).lerp(top, t); cols.push(c.r, c.g, c.b);
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  env.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false })));
+
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(40, 64), new THREE.MeshStandardMaterial({ color: 0xa8dc8c, roughness: 1 }));
+  floor.rotation.x = -Math.PI / 2;
+  env.add(floor);
+  const grid = new THREE.GridHelper(40, 40, 0xffffff, 0xffffff);
+  grid.material.transparent = true; grid.material.opacity = 0.28; grid.position.y = 0.003;
+  env.add(grid);
+
+  const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, emissive: 0xffffff, emissiveIntensity: 0.45, fog: false });
+  const puff = new THREE.SphereGeometry(1, 16, 12);
+  for (let i = 0; i < 12; i++) {
+    const cl = new THREE.Group(), n = 3 + Math.floor(Math.random() * 3);
+    for (let j = 0; j < n; j++) {
+      const m = new THREE.Mesh(puff, cloudMat);
+      m.position.set((j - n / 2) * 1.4 + Math.random() * 0.5, Math.random() * 0.6, Math.random() * 0.8);
+      m.scale.setScalar(1 + Math.random() * 0.9);
+      cl.add(m);
+    }
+    const a = i / 12 * Math.PI * 2 + Math.random() * 0.4, d = 24 + Math.random() * 12;
+    cl.position.set(Math.sin(a) * d, 8 + Math.random() * 7, Math.cos(a) * d);
+    cl.lookAt(0, cl.position.y, 0);
+    env.add(cl);
+  }
+}
+
+/* ---------- balloons ---------- */
+const bodyGeo = new THREE.SphereGeometry(1, 32, 24);
+const knotGeo = new THREE.ConeGeometry(0.016, 0.028, 12);
+const stringMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 });
+const balloons = [];
+
+function makeBalloon(gold) {
+  const r = gold ? 0.09 : 0.12;
+  const color = gold ? 0xffc21a : PALETTE[Math.floor(Math.random() * PALETTE.length)];
+  const mat = new THREE.MeshStandardMaterial({
+    color, roughness: gold ? 0.22 : 0.32, metalness: gold ? 0.55 : 0,
+    emissive: color, emissiveIntensity: gold ? 0.3 : 0.1
+  });
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(bodyGeo, mat);
+  body.scale.set(r, r * 1.18, r);
+  g.add(body);
+  const knot = new THREE.Mesh(knotGeo, mat);
+  knot.position.y = -r * 1.18 - 0.01;
+  g.add(knot);
+  const pts = [];
+  for (let i = 0; i <= 8; i++) pts.push(new THREE.Vector3(Math.sin(i * 0.9) * 0.012, -r * 1.18 - 0.024 - i * 0.045, 0));
+  const str = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), stringMat);
+  g.add(str);
+  const b = { group: g, body, mat, str, r, gold, vy: 0, phase: Math.random() * 6.3, base: new THREE.Vector3(), age: 0, glow: 0, hover: false };
+  body.userData.b = b;
+  return b;
+}
+
+const headPos = new THREE.Vector3(), fwd = new THREE.Vector3(), tmpV = new THREE.Vector3();
+let startYaw = 0;
+
+function headYaw() {
+  camera.getWorldDirection(fwd);
+  return Math.atan2(-fwd.x, -fwd.z);
+}
+
+function spawnBalloon(progress) {
+  const gold = state === 'playing' && Math.random() < 0.12;
+  const b = makeBalloon(gold);
+  const xr = renderer.xr.isPresenting;
+  let ang, dist, y;
+  if (xr) {
+    ang = startYaw + (Math.random() + Math.random() - 1) * 2.1; // mostly in front, some to the sides
+    dist = 0.6 + Math.random() * 1.1; // close ones can be poked
+    y = 0.45 + Math.random() * 0.6;
+  } else {
+    const half = Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect);
+    ang = camYaw + (Math.random() * 2 - 1) * Math.min(half * 0.8, 0.85);
+    dist = 2.2 + Math.random() * 1.6;
+    y = 0.15 + Math.random() * 0.7;
+  }
+  b.base.set(headPos.x - Math.sin(ang) * dist, y, headPos.z - Math.cos(ang) * dist);
+  b.vy = (0.12 + Math.random() * 0.12) * (1 + progress * 0.7) * (gold ? 1.6 : 1);
+  b.group.position.copy(b.base);
+  b.group.scale.setScalar(0.01);
+  b.group.updateMatrixWorld(true);
+  scene.add(b.group);
+  balloons.push(b);
+}
+
+function removeBalloon(b) {
+  const i = balloons.indexOf(b);
+  if (i < 0) return;
+  balloons.splice(i, 1);
+  scene.remove(b.group);
+  b.mat.dispose();
+  b.str.geometry.dispose();
+}
+
+function clearBalloons() { while (balloons.length) removeBalloon(balloons[0]); }
+
+/* ---------- effects ---------- */
+const bursts = [], floats = [];
+function burst(p, color) {
+  const n = 22, arr = new Float32Array(n * 3), vel = [];
+  for (let i = 0; i < n; i++) {
+    arr[i * 3] = p.x; arr[i * 3 + 1] = p.y; arr[i * 3 + 2] = p.z;
+    vel.push(new THREE.Vector3().randomDirection().multiplyScalar(0.5 + Math.random() * 1.1));
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+  const mat = new THREE.PointsMaterial({ color, size: 0.028, transparent: true, depthWrite: false });
+  const pts = new THREE.Points(geo, mat);
+  scene.add(pts);
+  bursts.push({ pts, vel, life: 0 });
+}
+
+const plusTex = {};
+function getPlusTex(n) {
+  if (plusTex[n]) return plusTex[n];
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128;
+  const x = cv.getContext('2d');
+  x.font = '800 96px "M PLUS Rounded 1c", sans-serif';
+  x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.lineWidth = 16; x.lineJoin = 'round'; x.strokeStyle = 'rgba(29,35,51,.9)';
+  x.strokeText('+' + n, 128, 66);
+  x.fillStyle = n > 1 ? '#ffd23d' : '#ffffff';
+  x.fillText('+' + n, 128, 66);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+  return (plusTex[n] = t);
+}
+function floatText(p, n) {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: getPlusTex(n), transparent: true, depthTest: false }));
+  const k = renderer.xr.isPresenting ? 1 : 1.9;
+  s.scale.set(0.16 * k, 0.08 * k, 1);
+  s.position.copy(p);
+  s.renderOrder = 11;
+  scene.add(s);
+  floats.push({ s, life: 0 });
+}
+
+/* ---------- sound (synthesized, no files) ---------- */
+let actx = null, noiseBuf = null;
+function ensureAudio() {
+  try {
+    if (!actx) {
+      actx = new (window.AudioContext || window.webkitAudioContext)();
+      const len = Math.floor(actx.sampleRate * 0.3);
+      noiseBuf = actx.createBuffer(1, len, actx.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (actx.state === 'suspended') actx.resume();
+  } catch (e) { actx = null; }
+}
+function tone(f, t, dur, vol = 0.16, type = 'triangle') {
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.value = f;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(actx.destination);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+function chime(fs, gap = 0.08) { if (!actx) return; const t = actx.currentTime; fs.forEach((f, i) => tone(f, t + i * gap, 0.28)); }
+function playPop(gold) {
+  if (!actx) return;
+  const t = actx.currentTime;
+  const src = actx.createBufferSource(); src.buffer = noiseBuf;
+  const bp = actx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1300 + Math.random() * 1000; bp.Q.value = 0.8;
+  const g = actx.createGain();
+  g.gain.setValueAtTime(0.9, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+  src.connect(bp).connect(g).connect(actx.destination);
+  src.start(t); src.stop(t + 0.15);
+  const o = actx.createOscillator(), og = actx.createGain();
+  o.frequency.setValueAtTime(240, t); o.frequency.exponentialRampToValueAtTime(70, t + 0.1);
+  og.gain.setValueAtTime(0.45, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+  o.connect(og).connect(actx.destination);
+  o.start(t); o.stop(t + 0.13);
+  if (gold) chime([1046, 1568], 0.07);
+}
+
+function pulse(src, strength, ms) {
+  try {
+    const gp = src && src.gamepad;
+    if (!gp) return;
+    const a = gp.hapticActuators && gp.hapticActuators[0];
+    if (a && a.pulse) a.pulse(strength, ms);
+    else if (gp.vibrationActuator) gp.vibrationActuator.playEffect('dual-rumble', { duration: ms, strongMagnitude: strength, weakMagnitude: strength });
+  } catch (e) { /* no haptics */ }
+}
+
+/* ---------- game state ---------- */
+let state = 'idle'; // idle | ready | playing | over
+let score = 0, timeLeft = ROUND, spawnT = 0, overAt = 0, newBest = false, played = false;
+let best = 0;
+try { best = Number(localStorage.getItem('balloonpop-best')) || 0; } catch (e) { }
+let mode = null; // null | 'immersive-ar' | 'immersive-vr'
+const clock = new THREE.Clock();
+let elapsed = 0;
+
+function popBalloon(b, src) {
+  const p = b.group.position.clone();
+  removeBalloon(b);
+  burst(p, b.mat.color);
+  playPop(b.gold);
+  if (src) pulse(src, b.gold ? 1 : 0.6, b.gold ? 90 : 45);
+  if (state === 'playing') {
+    const pts = b.gold ? 3 : 1;
+    score += pts;
+    floatText(p, pts);
+  }
+}
+
+function startRound() {
+  clearBalloons();
+  score = 0; timeLeft = ROUND; spawnT = 0.3; newBest = false;
+  startYaw = headYaw();
+  state = 'playing';
+  chime([523, 659, 784]);
+  if (!renderer.xr.isPresenting) {
+    $('panel').hidden = true; $('hud').hidden = false; $('hint').hidden = false;
+  }
+  updateHUD(true);
+}
+
+function endRound() {
+  state = 'over'; overAt = elapsed; played = true;
+  if (score > best) {
+    best = score; newBest = true;
+    try { localStorage.setItem('balloonpop-best', String(best)); } catch (e) { }
+  }
+  chime([784, 659, 523, 1046], 0.11);
+  showResult();
+  if (!renderer.xr.isPresenting) showPanel();
+  updateHUD(true);
+}
+
+function showResult() {
+  if (!played) return;
+  $('result').hidden = false;
+  $('rScore').textContent = score;
+  $('rBest').textContent = 'ベスト ' + best + ' 点';
+  $('rNew').hidden = !newBest;
+  $('btnDesk').textContent = 'もう一回（この画面で）';
+}
+function showPanel() {
+  $('panel').hidden = false; $('hud').hidden = true; $('hint').hidden = true;
+}
+
+/* ---------- 3D HUD for inside the headset ---------- */
+const hudCv = document.createElement('canvas'); hudCv.width = 1024; hudCv.height = 420;
+const hx = hudCv.getContext('2d');
+const hudTex = new THREE.CanvasTexture(hudCv); hudTex.colorSpace = THREE.SRGBColorSpace;
+const hud = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.23), new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthTest: false }));
+hud.renderOrder = 10; hud.visible = false;
+scene.add(hud);
+let hudKey = '', hudSnap = 0;
+const F = '"M PLUS Rounded 1c", sans-serif';
+
+function rr(x, y, w, h, r) {
+  hx.beginPath();
+  if (hx.roundRect) hx.roundRect(x, y, w, h, r); else hx.rect(x, y, w, h);
+}
+function drawHUD() {
+  const W = hudCv.width, H = hudCv.height;
+  hx.clearRect(0, 0, W, H);
+  rr(8, 8, W - 16, H - 16, 56); hx.fillStyle = 'rgba(24,30,46,.82)'; hx.fill();
+  hx.fillStyle = '#fff'; hx.textBaseline = 'middle';
+  if (state === 'ready' || state === 'idle') {
+    hx.textAlign = 'center';
+    hx.font = '800 92px ' + F; hx.fillText('バルーンポップ', W / 2, 120);
+    hx.font = '800 54px ' + F; hx.fillStyle = '#ffd23d'; hx.fillText('トリガー／ピンチでスタート', W / 2, 240);
+    hx.font = '500 40px ' + F; hx.fillStyle = 'rgba(255,255,255,.8)'; hx.fillText('針や指先でつついても割れるよ', W / 2, 330);
+  } else if (state === 'playing') {
+    const sec = Math.ceil(timeLeft);
+    hx.textAlign = 'left';
+    hx.font = '500 44px ' + F; hx.fillStyle = 'rgba(255,255,255,.7)';
+    hx.fillText('スコア', 70, 95); hx.fillText('残り', 640, 95);
+    hx.font = '800 170px ' + F; hx.fillStyle = '#fff';
+    hx.fillText(String(score), 64, 225);
+    hx.fillStyle = sec <= 10 ? '#ff6b78' : '#fff';
+    hx.fillText(String(sec), 634, 225);
+    rr(70, 330, W - 140, 26, 13); hx.fillStyle = 'rgba(255,255,255,.18)'; hx.fill();
+    rr(70, 330, Math.max(26, (W - 140) * timeLeft / ROUND), 26, 13); hx.fillStyle = sec <= 10 ? '#ff6b78' : '#ffd23d'; hx.fill();
+  } else {
+    hx.textAlign = 'center';
+    hx.font = '500 48px ' + F; hx.fillStyle = 'rgba(255,255,255,.75)'; hx.fillText('スコア', W / 2, 70);
+    hx.font = '800 150px ' + F; hx.fillStyle = '#fff'; hx.fillText(score + ' 点', W / 2, 180);
+    hx.font = '800 46px ' + F; hx.fillStyle = newBest ? '#ffd23d' : 'rgba(255,255,255,.8)';
+    hx.fillText(newBest ? 'ベスト更新！' : 'ベスト ' + best + ' 点', W / 2, 285);
+    hx.font = '500 40px ' + F; hx.fillStyle = 'rgba(255,255,255,.8)';
+    hx.fillText('トリガー／ピンチでもう一回', W / 2, 360);
+  }
+  hudTex.needsUpdate = true;
+}
+function updateHUD(force) {
+  const key = state + '|' + score + '|' + Math.ceil(timeLeft) + '|' + best;
+  if (!force && key === hudKey) return;
+  hudKey = key;
+  drawHUD();
+  $('hScore').textContent = score;
+  $('hTime').textContent = Math.ceil(timeLeft);
+}
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { for (const k in plusTex) delete plusTex[k]; updateHUD(true); });
+
+/* ---------- controllers, needles and hands ---------- */
+const raycaster = new THREE.Raycaster();
+const tmpM = new THREE.Matrix4();
+const rayGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1)]);
+const steel = new THREE.MeshStandardMaterial({ color: 0xe6e9ef, metalness: 0.85, roughness: 0.25 });
+const capMat = new THREE.MeshStandardMaterial({ color: 0xff4d5e, roughness: 0.4 });
+const tipMarkMat = new THREE.MeshBasicMaterial({ color: 0xff4d5e });
+const inputs = [];
+
+for (let i = 0; i < 2; i++) {
+  const ctrl = renderer.xr.getController(i);
+  const line = new THREE.Line(rayGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 }));
+  line.scale.z = 3; line.visible = false;
+  ctrl.add(line);
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.009, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  dot.visible = false;
+  scene.add(dot);
+
+  const grip = renderer.xr.getControllerGrip(i);
+  const needle = new THREE.Group();
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0035, 0.1, 8), steel);
+  shaft.rotation.x = Math.PI / 2; shaft.position.z = -0.09;
+  const point = new THREE.Mesh(new THREE.ConeGeometry(0.0035, 0.025, 8), steel);
+  point.rotation.x = -Math.PI / 2; point.position.z = -0.1525;
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.012, 16, 12), capMat);
+  cap.position.z = -0.04;
+  const tipAnchor = new THREE.Object3D(); tipAnchor.position.z = -0.165;
+  needle.add(shaft, point, cap, tipAnchor);
+  needle.visible = false;
+  grip.add(needle);
+
+  const hand = renderer.xr.getHand(i);
+  const inp = { ctrl, grip, hand, line, dot, needle, tipAnchor, src: null, gripSrc: null, flash: 0 };
+
+  ctrl.addEventListener('connected', e => { inp.src = e.data; line.visible = e.data.targetRayMode === 'tracked-pointer'; });
+  ctrl.addEventListener('disconnected', () => { inp.src = null; line.visible = false; dot.visible = false; });
+  ctrl.addEventListener('selectstart', () => onSelect(inp));
+  grip.addEventListener('connected', e => { inp.gripSrc = e.data; needle.visible = !e.data.hand; });
+  grip.addEventListener('disconnected', () => { inp.gripSrc = null; needle.visible = false; });
+
+  scene.add(ctrl, grip, hand);
+  inputs.push(inp);
+}
+
+function rayFrom(obj) {
+  tmpM.identity().extractRotation(obj.matrixWorld);
+  raycaster.ray.origin.setFromMatrixPosition(obj.matrixWorld);
+  raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tmpM);
+  raycaster.far = 12;
+}
+function pick() {
+  if (!balloons.length) return null;
+  const hits = raycaster.intersectObjects(balloons.map(b => b.body), false);
+  return hits[0] || null;
+}
+
+function onSelect(inp) {
+  ensureAudio();
+  if (state === 'ready' || (state === 'over' && elapsed - overAt > 1.2)) { startRound(); return; }
+  rayFrom(inp.ctrl);
+  const hit = pick();
+  inp.flash = 0.12;
+  if (hit) popBalloon(hit.object.userData.b, inp.src);
+}
+
+/* ---------- desktop / phone preview controls ---------- */
+let camYaw = 0, camPitch = 0, drag = null;
+const ndc = new THREE.Vector2();
+canvas.addEventListener('pointerdown', e => {
+  ensureAudio();
+  drag = { x: e.clientX, y: e.clientY, yaw: camYaw, pitch: camPitch, moved: false };
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) { }
+});
+canvas.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (Math.hypot(dx, dy) > 6) drag.moved = true;
+  if (drag.moved) {
+    camYaw = drag.yaw + dx * 0.004;
+    camPitch = THREE.MathUtils.clamp(drag.pitch + dy * 0.004, -0.9, 0.9);
+  }
+});
+canvas.addEventListener('pointerup', e => {
+  if (drag && !drag.moved && !renderer.xr.isPresenting) {
+    ndc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    const hit = pick();
+    if (hit) popBalloon(hit.object.userData.b, null);
+  }
+  drag = null;
+});
+canvas.addEventListener('pointercancel', () => { drag = null; });
+
+/* ---------- XR session ---------- */
+function applyMode() {
+  const ar = mode === 'immersive-ar';
+  scene.background = ar ? null : SKY;
+  scene.fog = ar ? null : FOG;
+  env.visible = !ar;
+}
+
+async function startXR(m) {
+  ensureAudio();
+  try {
+    const session = await navigator.xr.requestSession(m, { optionalFeatures: ['local-floor', 'hand-tracking'] });
+    await renderer.xr.setSession(session);
+    mode = m; applyMode();
+    clearBalloons();
+    state = 'ready'; hudSnap = 6;
+    $('panel').hidden = true; $('hud').hidden = true; $('hint').hidden = true;
+    updateHUD(true);
+  } catch (err) {
+    $('note').textContent = 'XRを開始できませんでした：' + (err && err.message ? err.message : err);
+  }
+}
+
+function onSessionEnd() {
+  mode = null; applyMode();
+  clearBalloons();
+  if (state === 'playing') endRound();
+  state = 'idle';
+  hud.visible = false;
+  for (const inp of inputs) { inp.line.visible = false; inp.dot.visible = false; inp.needle.visible = false; }
+  camera.position.set(0, 1.6, 0);
+  camera.quaternion.identity(); camera.scale.set(1, 1, 1);
+  camera.fov = 70; camera.zoom = 1;
+  showResult(); showPanel();
+  resize();
+}
+
+async function checkXR() {
+  const note = $('note');
+  if (!('xr' in navigator)) {
+    note.textContent = 'このブラウザはWebXRに対応していません。Quest 3 のブラウザで開くとMR／VRで遊べます。今は「この画面で試す」で遊べます。';
+    return;
+  }
+  if (!window.isSecureContext) {
+    note.textContent = 'WebXRは https:// のページでしか動きません。HTTPSで公開してから開いてください。';
+    return;
+  }
+  const [ar, vr] = await Promise.all([
+    navigator.xr.isSessionSupported('immersive-ar').catch(() => false),
+    navigator.xr.isSessionSupported('immersive-vr').catch(() => false)
+  ]);
+  $('btnAR').disabled = !ar;
+  $('btnVR').disabled = !vr;
+  note.textContent = ar || vr
+    ? 'ヘッドセットのホームボタンを押すといつでも終了できます。周りに物や人がいないか確認してから遊んでね。'
+    : 'この端末ではMR／VRモードが使えません。Quest 3 のブラウザで開いてください。今は「この画面で試す」で遊べます。';
+}
+
+$('btnAR').addEventListener('click', () => startXR('immersive-ar'));
+$('btnVR').addEventListener('click', () => startXR('immersive-vr'));
+$('btnDesk').addEventListener('click', () => { ensureAudio(); startRound(); });
+$('btnQuit').addEventListener('click', () => { if (state === 'playing') endRound(); });
+
+function resize() {
+  if (renderer.xr.isPresenting) return;
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+}
+addEventListener('resize', resize);
+renderer.xr.addEventListener('sessionend', onSessionEnd);
+
+/* ---------- main loop ---------- */
+const pokers = [];
+const hudTarget = new THREE.Vector3();
+
+function update(dt) {
+  elapsed += dt;
+  const xr = renderer.xr.isPresenting;
+  if (!xr) camera.rotation.set(camPitch, camYaw, 0);
+  camera.getWorldPosition(headPos);
+
+  if (state === 'playing') {
+    timeLeft -= dt;
+    if (timeLeft <= 0) { timeLeft = 0; endRound(); }
+  }
+
+  // spawning: during a round, or slow "attract" balloons on the flat screen
+  const playing = state === 'playing';
+  const progress = playing ? 1 - timeLeft / ROUND : 0;
+  if (playing || !xr) {
+    const interval = playing ? THREE.MathUtils.lerp(0.85, 0.36, progress) : 1.3;
+    const maxN = playing ? 16 : 9;
+    spawnT -= dt;
+    if (spawnT <= 0) {
+      if (balloons.length < maxN) spawnBalloon(progress);
+      spawnT = interval * (0.6 + Math.random() * 0.8);
+    }
+  }
+
+  // move balloons
+  const ceiling = xr ? 2.9 : 3.6;
+  for (let i = balloons.length - 1; i >= 0; i--) {
+    const b = balloons[i];
+    b.age += dt;
+    b.base.y += b.vy * dt;
+    b.group.position.set(
+      b.base.x + Math.sin(b.age * 1.3 + b.phase) * 0.05,
+      b.base.y,
+      b.base.z + Math.cos(b.age * 1.1 + b.phase) * 0.05
+    );
+    b.group.rotation.z = Math.sin(b.age * 1.7 + b.phase) * 0.12;
+    const s = Math.min(1, b.age * 3.5);
+    b.group.scale.setScalar(s < 1 ? 1 + 2.7 * (s - 1) ** 3 + 1.7 * (s - 1) ** 2 : 1);
+    b.hover = false;
+    if (b.base.y > ceiling) removeBalloon(b);
+  }
+  scene.updateMatrixWorld();
+
+  // XR: laser rays, needles and fingertips
+  if (xr) {
+    pokers.length = 0;
+    for (const inp of inputs) {
+      if (inp.src && inp.line.visible) {
+        rayFrom(inp.ctrl);
+        const hit = pick();
+        inp.line.scale.z = hit ? hit.distance : 3;
+        inp.dot.visible = !!hit;
+        if (hit) { inp.dot.position.copy(hit.point); hit.object.userData.b.hover = true; }
+      }
+      inp.flash = Math.max(0, inp.flash - dt);
+      inp.line.material.opacity = inp.flash > 0 ? 1 : 0.55;
+      inp.line.material.color.setHex(inp.flash > 0 ? 0xffd23d : 0xffffff);
+
+      if (inp.needle.visible && inp.grip.visible) {
+        pokers.push({ p: inp.tipAnchor.getWorldPosition(new THREE.Vector3()), src: inp.gripSrc });
+      }
+      const tip = inp.hand.joints && inp.hand.joints['index-finger-tip'];
+      if (tip) {
+        if (!tip.userData.mark) {
+          const m = new THREE.Mesh(new THREE.SphereGeometry(0.008, 12, 8), tipMarkMat);
+          tip.add(m); tip.userData.mark = m;
+        }
+        if (inp.hand.visible && tip.visible) pokers.push({ p: tip.getWorldPosition(new THREE.Vector3()), src: null });
+      }
+    }
+    for (const pk of pokers) {
+      for (let i = balloons.length - 1; i >= 0; i--) {
+        const b = balloons[i];
+        if (b.age < 0.2) continue;
+        if (pk.p.distanceTo(b.group.position) < b.r * 1.2 + 0.01) popBalloon(b, pk.src);
+      }
+    }
+  }
+
+  // hover glow
+  for (const b of balloons) {
+    b.glow += ((b.hover ? 1 : 0) - b.glow) * Math.min(1, dt * 12);
+    b.mat.emissiveIntensity = (b.gold ? 0.3 : 0.1) + b.glow * 0.45;
+  }
+
+  // confetti
+  for (let i = bursts.length - 1; i >= 0; i--) {
+    const B = bursts[i];
+    B.life += dt;
+    const a = B.pts.geometry.attributes.position;
+    for (let j = 0; j < B.vel.length; j++) {
+      const v = B.vel[j];
+      v.y -= 2.4 * dt; v.multiplyScalar(1 - 1.8 * dt);
+      a.setXYZ(j, a.getX(j) + v.x * dt, a.getY(j) + v.y * dt, a.getZ(j) + v.z * dt);
+    }
+    a.needsUpdate = true;
+    B.pts.material.opacity = Math.max(0, 1 - B.life / 0.75);
+    if (B.life > 0.75) { scene.remove(B.pts); B.pts.geometry.dispose(); B.pts.material.dispose(); bursts.splice(i, 1); }
+  }
+  for (let i = floats.length - 1; i >= 0; i--) {
+    const f = floats[i];
+    f.life += dt;
+    f.s.position.y += dt * 0.3;
+    f.s.material.opacity = Math.max(0, 1 - f.life / 0.8);
+    if (f.life > 0.8) { scene.remove(f.s); f.s.material.dispose(); floats.splice(i, 1); }
+  }
+
+  updateHUD(false);
+
+  // HUD floats in front of you, slightly below eye level, and follows lazily
+  hud.visible = xr;
+  if (xr) {
+    camera.getWorldDirection(fwd); fwd.y = 0;
+    if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
+    fwd.normalize();
+    hudTarget.copy(headPos).addScaledVector(fwd, 1.0);
+    hudTarget.y = headPos.y - 0.34;
+    if (hudSnap > 0) { hud.position.copy(hudTarget); hudSnap--; }
+    else hud.position.lerp(hudTarget, 1 - Math.exp(-dt * 2.5));
+    hud.lookAt(headPos);
+  }
+}
+
+renderer.setAnimationLoop(() => {
+  update(Math.min(clock.getDelta(), 0.05));
+  renderer.render(scene, camera);
+});
+
+updateHUD(true);
+checkXR();
+}
+</script>
+</body>
+</html>
